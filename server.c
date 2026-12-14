@@ -197,7 +197,7 @@ void serverStateChange(int state) {
 
 int main(int argc, char **argv) {
 	struct timespec tsNow;
-	uint64_t timeLimit, timeLast, timeNow;
+	uint64_t timeLimit, timeLastCheck, timeLastUpdate, timeNow;
 	char header[128];
 	int i;
 
@@ -299,33 +299,44 @@ int main(int argc, char **argv) {
 
 	// Set refresh cycle check values
 	timeLimit = 1000000ULL / targetFps;
-	timeLast = 0;
+	timeLastCheck = 0;
+	timeLastUpdate = 0;
 
 	// Start the update loop
 	while (updateLoop) {
 		rfbProcessEvents(vncScreen, vncScreen->deferUpdateTime * 1000);
 
-		if (!checkBufferStateChange()) {
-			if (vncScreen->clientHead != NULL) {
-				// Ignore events if they arrive before the next frame expected
-				clock_gettime(CLOCK_MONOTONIC, &tsNow);
-				timeNow = (uint64_t)tsNow.tv_sec * 1000000ULL + tsNow.tv_nsec / 1000ULL;
+		clock_gettime(CLOCK_MONOTONIC, &tsNow);
+		timeNow = (uint64_t)tsNow.tv_sec * 1000000ULL + tsNow.tv_nsec / 1000ULL;
+
+		// Ignore events if they arrive before the next frame expected
+		if (timeNow - timeLastCheck >= timeLimit) {
+			timeLastCheck = timeNow;
+			if (!checkBufferStateChange()) {
 
 				// When idle, it only updates every fourth frame
-				if (timeNow - timeLast >= (idle ? timeLimit * 4 : timeLimit)) {
-					if (!suspend) {
-						// Perform a screen update
-						updateScreen();
-					} else {
-						// Perform a screen cleanup
-						clearScreen();
+				if (timeNow - timeLastUpdate >= (idle ? timeLimit * 4 : timeLimit)) {
+					if (vncScreen->clientHead != NULL) {
+						if (!suspend) {
+							// Perform a screen update
+							updateScreen();
+						} else {
+							// Perform a screen cleanup
+							clearScreen();
+						}
 					}
-					timeLast = timeNow;
+
+					// Synchronizing update time with check
+					timeLastUpdate = timeLastCheck;
 				}
+			} else {
+				LOG("-- Server reinitialization started --\n");
+				serverStateChange(SERVER_REINIT);
+
+				// Resetting time values
+				timeLastCheck = 0;
+				timeLastUpdate = 0;
 			}
-		} else {
-			LOG("-- Server reinitialization started --\n");
-			serverStateChange(SERVER_REINIT);
 		}
 	}
 
